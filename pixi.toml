@@ -1,0 +1,23 @@
+[workspace]
+name = "FuzzyDrone"
+version = "0.1.0"
+description = "VANT Asa Delta simples com dois controladores Fuzzy em missao de vigia de borda"
+channels = ["conda-forge"]
+platforms = [{ name = "win-64-cpu", subdir = "win-64", cuda = "0.0" }]
+
+[dependencies]
+python = ">=3.11,<3.13"
+gz-sim = "*"
+gz-transport-python = "*"
+gz-msgs-python = "*"
+numpy = "*"
+scipy = "*"
+pyserial = "*"
+matplotlib = "*"
+networkx = "*"
+
+[pypi-dependencies]
+scikit-fuzzy = "*"
+
+[tasks]
+sim-check = "gz sim --versions"
