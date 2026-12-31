@@ -206,7 +206,7 @@ function Invoke-StartSystem {
     Start-Process powershell -ArgumentList @("-NoExit", "-ExecutionPolicy", "Bypass", "-Command", "Set-Location '$RootDir'; .\banco_de_dados\start_db.ps1")
     Start-Sleep -Seconds 2
 
-    Write-Host "[2/5] Iniciando Gazebo Sim 10 (GUI)..." -ForegroundColor Cyan
+    Write-Host "[2/5] Iniciando Gazebo Sim 10 (GUI - Pausado; clique em Play no Gazebo para soltar)..." -ForegroundColor Cyan
     Start-Process powershell -ArgumentList @("-NoExit", "-ExecutionPolicy", "Bypass", "-Command", "Set-Location '$RootDir'; .\drone_simulacao\start_sim.ps1")
     Start-Sleep -Seconds 3
 
