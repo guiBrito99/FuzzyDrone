@@ -1,0 +1,366 @@
+<?xml version="1.0"?>
+<sdf version="1.9">
+  <model name="asa_delta_simples">
+    <pose>0 0 0.25 0 0 0</pose>
+
+    <!-- Corpo principal (fuselagem + asa delta simplificada; geometria sera refinada via OpenVSP/VSPAERO) -->
+    <link name="fuselagem">
+      <inertial>
+        <mass>0.85</mass>
+        <inertia>
+          <ixx>0.032</ixx>
+          <iyy>0.024</iyy>
+          <izz>0.052</izz>
+          <ixy>0</ixy>
+          <ixz>0</ixz>
+          <iyz>0</iyz>
+        </inertia>
+      </inertial>
+
+      <!-- Colisao base -->
+      <collision name="fuselagem_collision">
+        <geometry>
+          <box>
+            <size>0.65 0.90 0.06</size>
+          </box>
+        </geometry>
+      </collision>
+
+      <!-- Visual: Corpo central -->
+      <visual name="corpo_central_visual">
+        <pose>0.04 0 0 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.62 0.14 0.05</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.92 0.92 0.94 1</ambient>
+          <diffuse>0.92 0.92 0.94 1</diffuse>
+        </material>
+      </visual>
+
+      <!-- Visual: Semi-asa esquerda (enflechada em delta) -->
+      <visual name="asa_esquerda_visual">
+        <pose>-0.04 0.24 0 0 0 -0.46</pose>
+        <geometry>
+          <box>
+            <size>0.46 0.44 0.025</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.12 0.45 0.85 1</ambient>
+          <diffuse>0.12 0.45 0.85 1</diffuse>
+        </material>
+      </visual>
+
+      <!-- Visual: Semi-asa direita (enflechada em delta) -->
+      <visual name="asa_direita_visual">
+        <pose>-0.04 -0.24 0 0 0 0.46</pose>
+        <geometry>
+          <box>
+            <size>0.46 0.44 0.025</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.12 0.45 0.85 1</ambient>
+          <diffuse>0.12 0.45 0.85 1</diffuse>
+        </material>
+      </visual>
+
+      <!-- Visual: Estabilizador vertical fixo -->
+      <visual name="deriva_visual">
+        <pose>-0.18 0 0.09 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.18 0.015 0.14</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.15 0.15 0.18 1</ambient>
+          <diffuse>0.15 0.15 0.18 1</diffuse>
+        </material>
+      </visual>
+
+      <!-- Sensor IMU (espelhando IMU do ESP32) -->
+      <sensor name="imu_sensor" type="imu">
+        <always_on>true</always_on>
+        <update_rate>100</update_rate>
+        <visualize>false</visualize>
+        <topic>/fuzzydrone/imu</topic>
+      </sensor>
+
+      <!-- Sensor GPS / NavSat (espelhando GPS do ESP32) -->
+      <sensor name="gps_sensor" type="navsat">
+        <always_on>true</always_on>
+        <update_rate>10</update_rate>
+        <topic>/fuzzydrone/gps</topic>
+      </sensor>
+    </link>
+
+    <!-- Motor trator frontal (helice) -->
+    <link name="helice">
+      <pose>0.36 0 0 0 1.5707963 0</pose>
+      <inertial>
+        <mass>0.03</mass>
+        <inertia>
+          <ixx>0.0001</ixx>
+          <iyy>0.0001</iyy>
+          <izz>0.0001</izz>
+        </inertia>
+      </inertial>
+      <visual name="helice_visual">
+        <geometry>
+          <cylinder>
+            <radius>0.09</radius>
+            <length>0.01</length>
+          </cylinder>
+        </geometry>
+        <material>
+          <ambient>0.85 0.25 0.15 0.75</ambient>
+          <diffuse>0.85 0.25 0.15 0.75</diffuse>
+        </material>
+      </visual>
+    </link>
+
+    <joint name="helice_joint" type="revolute">
+      <parent>fuselagem</parent>
+      <child>helice</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit>
+          <lower>-1e16</lower>
+          <upper>1e16</upper>
+        </limit>
+      </axis>
+    </joint>
+
+    <!-- Servo 1: Elevon Esquerdo -->
+    <link name="elevon_esq">
+      <pose>-0.30 0.26 0 0 0 0</pose>
+      <inertial>
+        <mass>0.02</mass>
+        <inertia>
+          <ixx>0.0001</ixx>
+          <iyy>0.0001</iyy>
+          <izz>0.0001</izz>
+        </inertia>
+      </inertial>
+      <visual name="elevon_esq_visual">
+        <geometry>
+          <box>
+            <size>0.07 0.28 0.015</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.95 0.65 0.10 1</ambient>
+          <diffuse>0.95 0.65 0.10 1</diffuse>
+        </material>
+      </visual>
+    </link>
+
+    <joint name="elevon_esq_joint" type="revolute">
+      <parent>fuselagem</parent>
+      <child>elevon_esq</child>
+      <pose>0.035 0 0 0 0 0</pose>
+      <axis>
+        <xyz>0 1 0</xyz>
+        <limit>
+          <lower>-0.52</lower>
+          <upper>0.52</upper>
+          <effort>5.0</effort>
+          <velocity>10.0</velocity>
+        </limit>
+        <dynamics>
+          <damping>0.05</damping>
+        </dynamics>
+      </axis>
+    </joint>
+
+    <!-- Servo 2: Elevon Direito -->
+    <link name="elevon_dir">
+      <pose>-0.30 -0.26 0 0 0 0</pose>
+      <inertial>
+        <mass>0.02</mass>
+        <inertia>
+          <ixx>0.0001</ixx>
+          <iyy>0.0001</iyy>
+          <izz>0.0001</izz>
+        </inertia>
+      </inertial>
+      <visual name="elevon_dir_visual">
+        <geometry>
+          <box>
+            <size>0.07 0.28 0.015</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.95 0.65 0.10 1</ambient>
+          <diffuse>0.95 0.65 0.10 1</diffuse>
+        </material>
+      </visual>
+    </link>
+
+    <joint name="elevon_dir_joint" type="revolute">
+      <parent>fuselagem</parent>
+      <child>elevon_dir</child>
+      <pose>0.035 0 0 0 0 0</pose>
+      <axis>
+        <xyz>0 1 0</xyz>
+        <limit>
+          <lower>-0.52</lower>
+          <upper>0.52</upper>
+          <effort>5.0</effort>
+          <velocity>10.0</velocity>
+        </limit>
+        <dynamics>
+          <damping>0.05</damping>
+        </dynamics>
+      </axis>
+    </joint>
+
+    <!-- Servo 3: Leme Vertical -->
+    <link name="leme">
+      <pose>-0.30 0 0.09 0 0 0</pose>
+      <inertial>
+        <mass>0.015</mass>
+        <inertia>
+          <ixx>0.00008</ixx>
+          <iyy>0.00008</iyy>
+          <izz>0.00008</izz>
+        </inertia>
+      </inertial>
+      <visual name="leme_visual">
+        <geometry>
+          <box>
+            <size>0.07 0.015 0.14</size>
+          </box>
+        </geometry>
+        <material>
+          <ambient>0.95 0.65 0.10 1</ambient>
+          <diffuse>0.95 0.65 0.10 1</diffuse>
+        </material>
+      </visual>
+    </link>
+
+    <joint name="leme_joint" type="revolute">
+      <parent>fuselagem</parent>
+      <child>leme</child>
+      <pose>0.035 0 0 0 0 0</pose>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit>
+          <lower>-0.52</lower>
+          <upper>0.52</upper>
+          <effort>5.0</effort>
+          <velocity>10.0</velocity>
+        </limit>
+        <dynamics>
+          <damping>0.05</damping>
+        </dynamics>
+      </axis>
+    </joint>
+
+    <!-- ===================== PLUGINS DE ATUACAO ===================== -->
+
+    <!-- Empuxo do motor trator frontal (recebe forca em Newtons em /fuzzydrone/cmd/thrust) -->
+    <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
+      <joint_name>helice_joint</joint_name>
+      <topic>/fuzzydrone/cmd/thrust</topic>
+      <fluid_density>1.225</fluid_density>
+      <propeller_diameter>0.18</propeller_diameter>
+      <thrust_coefficient>0.02</thrust_coefficient>
+      <use_angvel_cmd>0</use_angvel_cmd>
+      <min_thrust_cmd>0.0</min_thrust_cmd>
+      <max_thrust_cmd>12.0</max_thrust_cmd>
+    </plugin>
+
+    <!-- Controladores de posicao dos 3 servos (recebem angulo em radianos) -->
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>elevon_esq_joint</joint_name>
+      <topic>/fuzzydrone/cmd/elevon_esq</topic>
+      <p_gain>15.0</p_gain>
+      <i_gain>0.0</i_gain>
+      <d_gain>0.5</d_gain>
+    </plugin>
+
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>elevon_dir_joint</joint_name>
+      <topic>/fuzzydrone/cmd/elevon_dir</topic>
+      <p_gain>15.0</p_gain>
+      <i_gain>0.0</i_gain>
+      <d_gain>0.5</d_gain>
+    </plugin>
+
+    <plugin filename="gz-sim-joint-position-controller-system" name="gz::sim::systems::JointPositionController">
+      <joint_name>leme_joint</joint_name>
+      <topic>/fuzzydrone/cmd/leme</topic>
+      <p_gain>15.0</p_gain>
+      <i_gain>0.0</i_gain>
+      <d_gain>0.5</d_gain>
+    </plugin>
+
+    <!-- ===================== PLUGINS AERODINAMICOS (LIFT-DRAG) ===================== -->
+
+    <!-- Semi-asa esquerda + elevon esquerdo -->
+    <plugin filename="gz-sim-lift-drag-system" name="gz::sim::systems::LiftDrag">
+      <link_name>fuselagem</link_name>
+      <air_density>1.225</air_density>
+      <cla>4.2</cla>
+      <cla_stall>-1.0</cla_stall>
+      <cda>0.08</cda>
+      <cda_stall>0.9</cda_stall>
+      <alpha_stall>0.35</alpha_stall>
+      <a0>0.05</a0>
+      <area>0.16</area>
+      <upward>0 0 1</upward>
+      <forward>1 0 0</forward>
+      <cp>-0.06 0.24 0</cp>
+      <control_joint_name>elevon_esq_joint</control_joint_name>
+      <control_joint_rad_to_cl>-2.5</control_joint_rad_to_cl>
+    </plugin>
+
+    <!-- Semi-asa direita + elevon direito -->
+    <plugin filename="gz-sim-lift-drag-system" name="gz::sim::systems::LiftDrag">
+      <link_name>fuselagem</link_name>
+      <air_density>1.225</air_density>
+      <cla>4.2</cla>
+      <cla_stall>-1.0</cla_stall>
+      <cda>0.08</cda>
+      <cda_stall>0.9</cda_stall>
+      <alpha_stall>0.35</alpha_stall>
+      <a0>0.05</a0>
+      <area>0.16</area>
+      <upward>0 0 1</upward>
+      <forward>1 0 0</forward>
+      <cp>-0.06 -0.24 0</cp>
+      <control_joint_name>elevon_dir_joint</control_joint_name>
+      <control_joint_rad_to_cl>-2.5</control_joint_rad_to_cl>
+    </plugin>
+
+    <!-- Estabilizador vertical + leme -->
+    <plugin filename="gz-sim-lift-drag-system" name="gz::sim::systems::LiftDrag">
+      <link_name>fuselagem</link_name>
+      <air_density>1.225</air_density>
+      <cla>3.2</cla>
+      <cla_stall>-0.8</cla_stall>
+      <cda>0.05</cda>
+      <cda_stall>0.8</cda_stall>
+      <alpha_stall>0.35</alpha_stall>
+      <a0>0.0</a0>
+      <area>0.035</area>
+      <upward>0 1 0</upward>
+      <forward>1 0 0</forward>
+      <cp>-0.22 0 0.09</cp>
+      <control_joint_name>leme_joint</control_joint_name>
+      <control_joint_rad_to_cl>2.0</control_joint_rad_to_cl>
+    </plugin>
+
+    <!-- Odometria 3D para validacao e calculo de KPIs -->
+    <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+      <dimensions>3</dimensions>
+      <odom_publish_frequency>50</odom_publish_frequency>
+      <odom_topic>/fuzzydrone/odometry</odom_topic>
+    </plugin>
+  </model>
+</sdf>
