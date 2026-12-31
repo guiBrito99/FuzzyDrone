@@ -316,7 +316,7 @@ public class FuzzyDroneDbServer {
             first = false;
             sb.append("\"").append(escapeJson(e.getKey())).append("\":");
             String v = e.getValue();
-            if (v != null && v.matches("-?\\d+(\\.\\d+)?")) {
+            if (v != null && v.matches("-?\\d+(\\.\\d+)?([eE][+-]?\\d+)?")) {
                 sb.append(v);
             } else {
                 sb.append("\"").append(escapeJson(v == null ? "" : v)).append("\"");

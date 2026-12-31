@@ -266,7 +266,6 @@
     <!-- Empuxo do motor trator frontal (recebe forca em Newtons em /fuzzydrone/cmd/thrust) -->
     <plugin filename="gz-sim-thruster-system" name="gz::sim::systems::Thruster">
       <joint_name>helice_joint</joint_name>
-      <topic>/fuzzydrone/cmd/thrust</topic>
       <fluid_density>1.225</fluid_density>
       <propeller_diameter>0.18</propeller_diameter>
       <thrust_coefficient>0.02</thrust_coefficient>
