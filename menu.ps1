@@ -52,36 +52,28 @@ function Invoke-VerifyDependencies {
     $report.Add("Project Dir: $RootDir")
     Write-Host "Project Dir: $RootDir" -ForegroundColor DarkGray
 
-    # 1. Git
     $rGit = Run-CmdClean "git --version"
     Add-Check -Name "Git" -Ok ($rGit.ExitCode -eq 0) -Detail (($rGit.Output -split "`r?`n" | Select-Object -First 1))
 
-    # 2. Java (runtime)
     $rJava = Run-CmdClean "java -version"
     Add-Check -Name "Java Runtime" -Ok ($rJava.ExitCode -eq 0) -Detail (($rJava.Output -split "`r?`n" | Select-Object -First 1))
 
-    # 3. Javac (compiler)
     $rJavac = Run-CmdClean "javac -version"
     Add-Check -Name "Java Compiler" -Ok ($rJavac.ExitCode -eq 0) -Detail (($rJavac.Output -split "`r?`n" | Select-Object -First 1))
 
-    # 4. Pixi
     $rPixi = Run-CmdClean "pixi --version"
     Add-Check -Name "Pixi" -Ok ($rPixi.ExitCode -eq 0) -Detail (($rPixi.Output -split "`r?`n" | Select-Object -First 1))
 
-    # 5. Pixi workspace files
     $hasToml = Test-Path (Join-Path $RootDir "pixi.toml")
     $hasEnv  = Test-Path (Join-Path $RootDir ".pixi")
     Add-Check -Name "Pixi Workspace" -Ok ($hasToml -and $hasEnv) -Detail "pixi.toml=$hasToml, .pixi=$hasEnv"
 
-    # 6. Python inside Pixi
     $rPy = Run-CmdClean "pixi run python --version"
     Add-Check -Name "Python (Pixi)" -Ok ($rPy.ExitCode -eq 0) -Detail (($rPy.Output -split "`r?`n" | Select-Object -Last 1))
 
-    # 7. Gazebo Sim
     $rGz = Run-CmdClean "pixi run gz sim --versions"
     Add-Check -Name "Gazebo Sim" -Ok ($rGz.ExitCode -eq 0) -Detail (($rGz.Output -split "`r?`n" | Select-Object -Last 1))
 
-    # 8. Python libraries + gz.transport Node()
     $tmpDir = Join-Path $env:TEMP ("fuzzydrone_depcheck_" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
     New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
     try {
@@ -108,7 +100,6 @@ function Invoke-VerifyDependencies {
         $rLibs = Run-CmdClean "pixi run python `"$tmpPy`""
         Add-Check -Name "Python Libs & GZ" -Ok ($rLibs.ExitCode -eq 0) -Detail (($rLibs.Output -split "`r?`n" | Select-Object -Last 1))
 
-        # 9. SQLite Manager JAR smoke test (Java 21 compatibility)
         $jarPath = Join-Path $RootDir "banco_de_dados\lib\sqlite-manager-complete.jar"
         if (Test-Path $jarPath) {
             $jarTmpRun = Join-Path $tmpDir "jar_run"
@@ -124,7 +115,6 @@ function Invoke-VerifyDependencies {
         Remove-Item -Path $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 
-    # 10. Monorepo folder structure
     $requiredDirs = @(
         "Documentos",
         "banco_de_dados",
@@ -199,12 +189,39 @@ function Invoke-StartSystem {
     }
 
     Write-Host ""
-    if ($readyCount -eq 0) {
-        Write-Host "Nenhum modulo executavel foi implementado ainda." -ForegroundColor Yellow
-        Write-Host "Conforme cada modulo for criado, esta opcao 'Start' ira inicializa-los na ordem acima." -ForegroundColor Gray
-    } else {
-        Write-Host "$readyCount de $($modules.Count) modulos encontrados. Orquestracao automatica sera ativada conforme os scripts de entrada forem adicionados." -ForegroundColor Cyan
+    if ($readyCount -lt $modules.Count) {
+        Write-Host "$readyCount de $($modules.Count) modulos prontos. Complete os pendentes para iniciar a stack inteira." -ForegroundColor Yellow
+        Write-Host "===========================================================" -ForegroundColor Cyan
+        return
     }
+
+    $confirm = (Read-Host "Iniciar todos os 5 modulos agora em janelas separadas e abrir o Mapa? [S/n]").Trim()
+    if ($confirm -ne "" -and $confirm -notmatch '^[sSyY]') {
+        Write-Host "Inicializacao cancelada pelo usuario." -ForegroundColor Yellow
+        Write-Host "===========================================================" -ForegroundColor Cyan
+        return
+    }
+
+    Write-Host "`n[1/5] Iniciando Banco de Dados (:8081)..." -ForegroundColor Cyan
+    Start-Process powershell -ArgumentList @("-NoExit", "-ExecutionPolicy", "Bypass", "-Command", "Set-Location '$RootDir'; .\banco_de_dados\start_db.ps1")
+    Start-Sleep -Seconds 2
+
+    Write-Host "[2/5] Iniciando Gazebo Sim 10 (GUI)..." -ForegroundColor Cyan
+    Start-Process powershell -ArgumentList @("-NoExit", "-ExecutionPolicy", "Bypass", "-Command", "Set-Location '$RootDir'; .\drone_simulacao\start_sim.ps1")
+    Start-Sleep -Seconds 3
+
+    Write-Host "[3/5] Iniciando Gateway..." -ForegroundColor Cyan
+    Start-Process powershell -ArgumentList @("-NoExit", "-ExecutionPolicy", "Bypass", "-Command", "Set-Location '$RootDir'; pixi run python gateway\main.py")
+    Start-Sleep -Seconds 1
+
+    Write-Host "[4/5] Iniciando Controlador V1 (:8082)..." -ForegroundColor Cyan
+    Start-Process powershell -ArgumentList @("-NoExit", "-ExecutionPolicy", "Bypass", "-Command", "Set-Location '$RootDir'; pixi run python controlador\main.py")
+    Start-Sleep -Seconds 1
+
+    Write-Host "[5/5] Iniciando Mapa IHM Web (:8080) e abrindo navegador..." -ForegroundColor Cyan
+    Start-Process powershell -ArgumentList @("-NoExit", "-ExecutionPolicy", "Bypass", "-Command", "Set-Location '$RootDir'; .\mapa\start_mapa.ps1 -OpenBrowser")
+
+    Write-Host "`nStack FuzzyDrone iniciada! Acesse o Mapa em http://127.0.0.1:8080" -ForegroundColor Green
     Write-Host "===========================================================" -ForegroundColor Cyan
 }
 

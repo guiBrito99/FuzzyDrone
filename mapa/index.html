@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FuzzyDrone - IHM &amp; Mapa de Missão</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --panel-alt: #0b1220;
+      --border: #334155;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --green: #22c55e;
+      --blue: #38bdf8;
+      --red: #ef4444;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      overflow: hidden;
+    }
+    aside {
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 14px;
+      overflow-y: auto;
+    }
+    header h1 {
+      font-size: 1.15rem;
+      letter-spacing: 0.4px;
+      color: #f8fafc;
+    }
+    header p {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .status-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .badge {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.78rem;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--red);
+      flex-shrink: 0;
+    }
+    .dot.ok { background: var(--green); box-shadow: 0 0 8px var(--green); }
+    .dot.warn { background: var(--amber); }
+
+    .card {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 12px;
+    }
+    .card h2 {
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.7px;
+      color: var(--blue);
+      margin-bottom: 9px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .card.mission h2 { color: var(--green); }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .metric {
+      background: rgba(30, 41, 59, 0.7);
+      border-radius: 6px;
+      padding: 6px 8px;
+    }
+    .metric .label {
+      font-size: 0.68rem;
+      color: var(--muted);
+      text-transform: uppercase;
+    }
+    .metric .val {
+      font-size: 0.96rem;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      margin-top: 2px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      margin-bottom: 8px;
+    }
+    .field label {
+      font-size: 0.73rem;
+      color: var(--muted);
+    }
+    .field input, .field select {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 0.85rem;
+      font-variant-numeric: tabular-nums;
+    }
+    .field input:focus, .field select:focus {
+      outline: none;
+      border-color: var(--green);
+    }
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      margin-top: 6px;
+    }
+    button {
+      cursor: pointer;
+      border: none;
+      border-radius: 7px;
+      padding: 8px 10px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      transition: opacity 0.15s;
+    }
+    button:hover { opacity: 0.9; }
+    .btn-primary {
+      background: var(--green);
+      color: #052e16;
+      width: 100%;
+    }
+    .btn-sec {
+      background: #334155;
+      color: var(--text);
+      flex: 1;
+    }
+    .feedback {
+      margin-top: 8px;
+      font-size: 0.76rem;
+      min-height: 18px;
+      color: var(--muted);
+    }
+    .feedback.ok { color: var(--green); }
+    .feedback.err { color: var(--red); }
+
+    .hint {
+      font-size: 0.73rem;
+      color: var(--muted);
+      line-height: 1.35;
+      margin-bottom: 8px;
+    }
+    #map-container {
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+    #map {
+      width: 100%;
+      height: 100%;
+      background: #0b1220;
+    }
+    .map-overlay {
+      position: absolute;
+      bottom: 14px;
+      left: 14px;
+      z-index: 1000;
+      background: rgba(15, 23, 42, 0.88);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 0.75rem;
+      color: var(--text);
+      pointer-events: none;
+    }
+    .drone-icon {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+  </style>
+</head>
+<body>
+  <aside>
+    <header>
+      <h1>FuzzyDrone - IHM Local</h1>
+      <p>Vigia de Borda | Asa Delta Simples (Gazebo / LoRa)</p>
+    </header>
+
+    <div class="status-row">
+      <div class="badge">
+        <span id="dot-db" class="dot"></span>
+        <div>
+          <div style="font-weight:600">Banco (:8081)</div>
+          <div id="txt-db" style="font-size:0.7rem;color:#94a3b8">Verificando...</div>
+        </div>
+      </div>
+      <div class="badge">
+        <span id="dot-ctrl" class="dot"></span>
+        <div>
+          <div style="font-weight:600">Controlador (:8082)</div>
+          <div id="txt-ctrl" style="font-size:0.7rem;color:#94a3b8">Verificando...</div>
+        </div>
+      </div>
+    </div>
+
+    <section class="card">
+      <h2>
+        <span>Telemetria em Tempo Real</span>
+        <span id="tel-fonte" style="font-size:0.7rem;color:#94a3b8">--</span>
+      </h2>
+      <div class="grid-2">
+        <div class="metric">
+          <div class="label">Velocidade vx</div>
+          <div id="m-vx" class="val">0.00 m/s</div>
+        </div>
+        <div class="metric">
+          <div class="label">Airspeed</div>
+          <div id="m-v" class="val">0.00 m/s</div>
+        </div>
+        <div class="metric">
+          <div class="label">Altitude (GPS)</div>
+          <div id="m-alt" class="val">0.00 m</div>
+        </div>
+        <div class="metric">
+          <div class="label">Proa (Yaw)</div>
+          <div id="m-yaw" class="val">0.0&deg;</div>
+        </div>
+        <div class="metric">
+          <div class="label">Roll</div>
+          <div id="m-roll" class="val">0.0&deg;</div>
+        </div>
+        <div class="metric">
+          <div class="label">Pitch</div>
+          <div id="m-pitch" class="val">0.0&deg;</div>
+        </div>
+        <div class="metric">
+          <div class="label">Latitude</div>
+          <div id="m-lat" class="val">-22.412600</div>
+        </div>
+        <div class="metric">
+          <div class="label">Longitude</div>
+          <div id="m-lon" class="val">-45.449600</div>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button id="btn-follow" class="btn-sec" type="button">Seguir Drone: OFF</button>
+        <button id="btn-clear" class="btn-sec" type="button">Limpar Trilha</button>
+      </div>
+    </section>
+
+    <section class="card mission">
+      <h2>
+        <span>Circuito Orbital (Mapa &rarr; Controlador)</span>
+      </h2>
+      <p class="hint">Clique em qualquer ponto do mapa para definir o centro da &oacute;rbita e visualize o raio em verde.</p>
+      <div class="grid-2">
+        <div class="field">
+          <label for="in-lat">Centro Latitude</label>
+          <input id="in-lat" type="number" step="0.00001" value="-22.41260" />
+        </div>
+        <div class="field">
+          <label for="in-lon">Centro Longitude</label>
+          <input id="in-lon" type="number" step="0.00001" value="-45.44960" />
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label for="in-raio">Raio da &Oacute;rbita (m)</label>
+          <input id="in-raio" type="number" min="15" max="1000" step="5" value="80" />
+        </div>
+        <div class="field">
+          <label for="in-alt">Altitude Alvo (m)</label>
+          <input id="in-alt" type="number" min="5" max="500" step="5" value="40" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="in-sentido">Sentido da &Oacute;rbita</label>
+        <select id="in-sentido">
+          <option value="CW">Hor&aacute;rio (CW)</option>
+          <option value="CCW">Anti-hor&aacute;rio (CCW)</option>
+        </select>
+      </div>
+      <button id="btn-send-mission" class="btn-primary" type="button">Enviar Circuito ao Controlador</button>
+      <div id="mission-feedback" class="feedback">Aguardando envio de coordenadas...</div>
+    </section>
+  </aside>
+
+  <main id="map-container">
+    <div id="map"></div>
+    <div id="map-coords-bar" class="map-overlay">UNIFEI Itajub&aacute; | Clique no mapa para marcar o centro da &oacute;rbita</div>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const DB_URL   = "http://127.0.0.1:8081";
+    const CTRL_URL = "http://127.0.0.1:8082";
+    const DEFAULT_LAT = -22.4126;
+    const DEFAULT_LON = -45.4496;
+
+    let map = null;
+    let droneMarker = null;
+    let trailLine = null;
+    let orbitCircle = null;
+    let orbitCenterMarker = null;
+    let trailPoints = [];
+    let followDrone = false;
+    let lastPos = null;
+
+    const $ = (id) => document.getElementById(id);
+
+    function radToDeg(r) {
+      return (Number(r || 0) * 180) / Math.PI;
+    }
+
+    function createDroneDivIcon(headingDeg) {
+      return L.divIcon({
+        className: "drone-icon",
+        iconSize: [34, 34],
+        iconAnchor: [17, 17],
+        html:
+          '<svg width="34" height="34" viewBox="0 0 36 36" style="transform: rotate(' +
+          headingDeg.toFixed(1) +
+          'deg);">' +
+          '<polygon points="18,3 31,30 18,24 5,30" fill="#38bdf8" stroke="#0f172a" stroke-width="2"/>' +
+          "</svg>",
+      });
+    }
+
+    function initMap() {
+      if (typeof L === "undefined") {
+        $("map").innerHTML =
+          '<div style="padding:24px;color:#f59e0b;font-size:0.95rem;">' +
+          "Aviso: Leaflet nao carregou (sem acesso a internet para o CDN). " +
+          "Os paineis de telemetria e envio de circuito a esquerda continuam funcionando normalmente." +
+          "</div>";
+        return;
+      }
+
+      const osm = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 20,
+        attribution: "&copy; OpenStreetMap",
+      });
+      const sat = L.tileLayer(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        { maxZoom: 20, attribution: "&copy; Esri" }
+      );
+
+      map = L.map("map", {
+        center: [DEFAULT_LAT, DEFAULT_LON],
+        zoom: 17,
+        layers: [osm],
+      });
+
+      L.control.layers({ "Mapa (OSM)": osm, "Satelite (Esri)": sat }).addTo(map);
+
+      trailLine = L.polyline([], { color: "#38bdf8", weight: 3, opacity: 0.85 }).addTo(map);
+      droneMarker = L.marker([DEFAULT_LAT, DEFAULT_LON], {
+        icon: createDroneDivIcon(90),
+      }).addTo(map);
+      droneMarker.bindTooltip("Asa Delta (VANT)", { direction: "top" });
+
+      map.on("click", (ev) => {
+        const lat = Number(ev.latlng.lat.toFixed(6));
+        const lon = Number(ev.latlng.lng.toFixed(6));
+        $("in-lat").value = lat;
+        $("in-lon").value = lon;
+        updateOrbitPreview();
+        $("map-coords-bar").textContent =
+          "Centro selecionado: " + lat.toFixed(6) + ", " + lon.toFixed(6) + " | Clique em Enviar Circuito";
+      });
+
+      map.on("mousemove", (ev) => {
+        $("map-coords-bar").textContent =
+          "Cursor: " + ev.latlng.lat.toFixed(6) + ", " + ev.latlng.lng.toFixed(6) + " | Clique para mover a orbita";
+      });
+
+      updateOrbitPreview();
+    }
+
+    function updateOrbitPreview() {
+      if (!map) return;
+      const lat = parseFloat($("in-lat").value);
+      const lon = parseFloat($("in-lon").value);
+      const raio = parseFloat($("in-raio").value);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(raio)) return;
+
+      if (orbitCircle) {
+        orbitCircle.setLatLng([lat, lon]);
+        orbitCircle.setRadius(raio);
+      } else {
+        orbitCircle = L.circle([lat, lon], {
+          radius: raio,
+          color: "#22c55e",
+          weight: 2.5,
+          dashArray: "8, 6",
+          fillColor: "#22c55e",
+          fillOpacity: 0.12,
+        }).addTo(map);
+      }
+
+      if (orbitCenterMarker) {
+        orbitCenterMarker.setLatLng([lat, lon]);
+      } else {
+        orbitCenterMarker = L.circleMarker([lat, lon], {
+          radius: 5,
+          color: "#22c55e",
+          fillColor: "#22c55e",
+          fillOpacity: 1,
+        }).addTo(map);
+        orbitCenterMarker.bindTooltip("Centro da Orbita", { direction: "right" });
+      }
+    }
+
+    async function sendMission() {
+      const fb = $("mission-feedback");
+      const payload = {
+        timestamp_ms: Date.now(),
+        centro_lat: parseFloat($("in-lat").value),
+        centro_lon: parseFloat($("in-lon").value),
+        raio_m: parseFloat($("in-raio").value),
+        alt_alvo_m: parseFloat($("in-alt").value),
+        sentido: $("in-sentido").value,
+      };
+
+      if (!Number.isFinite(payload.centro_lat) || !Number.isFinite(payload.centro_lon)) {
+        fb.className = "feedback err";
+        fb.textContent = "Coordenadas invalidas.";
+        return;
+      }
+
+      updateOrbitPreview();
+      fb.className = "feedback";
+      fb.textContent = "Enviando circuito...";
+
+      let ctrlOk = false;
+      let dbOk = false;
+
+      try {
+        const r1 = await fetch(CTRL_URL + "/missao", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        ctrlOk = r1.ok;
+      } catch (_) {}
+
+      try {
+        const r2 = await fetch(DB_URL + "/missao", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        dbOk = r2.ok;
+      } catch (_) {}
+
+      if (ctrlOk && dbOk) {
+        fb.className = "feedback ok";
+        fb.textContent = "Circuito enviado ao Controlador e salvo no Banco!";
+      } else if (ctrlOk) {
+        fb.className = "feedback ok";
+        fb.textContent = "Enviado ao Controlador (Banco offline).";
+      } else if (dbOk) {
+        fb.className = "feedback";
+        fb.textContent = "Salvo no Banco (Controlador offline no momento).";
+      } else {
+        fb.className = "feedback err";
+        fb.textContent = "Erro: Controlador (:8082) e Banco (:8081) offline.";
+      }
+    }
+
+    async function pollTelemetry() {
+      try {
+        const res = await fetch(DB_URL + "/telemetria/ultimo", { cache: "no-store" });
+        if (res.ok) {
+          const d = await res.json();
+          $("dot-db").className = "dot ok";
+          $("txt-db").textContent = "Online (dados ativos)";
+
+          const lat = Number(d.lat);
+          const lon = Number(d.lon);
+          const alt = Number(d.alt);
+          const vx = Number(d.vx);
+          const airspeed = Number(d.airspeed);
+          const rollDeg = radToDeg(d.roll);
+          const pitchDeg = radToDeg(d.pitch);
+          const yawDeg = radToDeg(d.yaw);
+          // Gazebo ENU: yaw=0 aponta Leste (+X); no mapa Norte=0 e Leste=90
+          const compassHeading = (90 - yawDeg + 360) % 360;
+
+          $("m-vx").textContent = vx.toFixed(2) + " m/s";
+          $("m-v").textContent = airspeed.toFixed(2) + " m/s";
+          $("m-alt").textContent = alt.toFixed(2) + " m";
+          $("m-yaw").textContent = compassHeading.toFixed(1) + "\u00b0";
+          $("m-roll").textContent = rollDeg.toFixed(1) + "\u00b0";
+          $("m-pitch").textContent = pitchDeg.toFixed(1) + "\u00b0";
+          $("m-lat").textContent = lat.toFixed(6);
+          $("m-lon").textContent = lon.toFixed(6);
+          $("tel-fonte").textContent = String(d.fonte || "gazebo").toUpperCase();
+
+          if (map && Number.isFinite(lat) && Number.isFinite(lon) && (lat !== 0 || lon !== 0)) {
+            droneMarker.setLatLng([lat, lon]);
+            droneMarker.setIcon(createDroneDivIcon(compassHeading));
+
+            const moved =
+              !lastPos ||
+              Math.abs(lat - lastPos[0]) > 0.000002 ||
+              Math.abs(lon - lastPos[1]) > 0.000002;
+            if (moved) {
+              trailPoints.push([lat, lon]);
+              if (trailPoints.length > 400) trailPoints.shift();
+              trailLine.setLatLngs(trailPoints);
+              lastPos = [lat, lon];
+            }
+            if (followDrone) {
+              map.panTo([lat, lon], { animate: false });
+            }
+          }
+        } else if (res.status === 404) {
+          $("dot-db").className = "dot warn";
+          $("txt-db").textContent = "Online (sem telemetria)";
+        }
+      } catch (_) {
+        $("dot-db").className = "dot";
+        $("txt-db").textContent = "Offline";
+      }
+    }
+
+    async function pollControllerHealth() {
+      try {
+        const res = await fetch(CTRL_URL + "/health", { cache: "no-store" });
+        if (res.ok) {
+          const d = await res.json();
+          $("dot-ctrl").className = "dot ok";
+          $("txt-ctrl").textContent = d.has_mission ? "Online (missao ativa)" : "Online (aguardando)";
+        } else {
+          $("dot-ctrl").className = "dot warn";
+          $("txt-ctrl").textContent = "HTTP " + res.status;
+        }
+      } catch (_) {
+        $("dot-ctrl").className = "dot";
+        $("txt-ctrl").textContent = "Offline";
+      }
+    }
+
+    async function loadInitialMissionAndTrail() {
+      try {
+        const rM = await fetch(DB_URL + "/missao/atual", { cache: "no-store" });
+        if (rM.ok) {
+          const m = await rM.json();
+          $("in-lat").value = Number(m.centro_lat).toFixed(6);
+          $("in-lon").value = Number(m.centro_lon).toFixed(6);
+          $("in-raio").value = Number(m.raio_m);
+          $("in-alt").value = Number(m.alt_alvo_m);
+          $("in-sentido").value = m.sentido || "CW";
+          updateOrbitPreview();
+        }
+      } catch (_) {}
+
+      try {
+        const rT = await fetch(DB_URL + "/telemetria/recentes?limit=150", { cache: "no-store" });
+        if (rT.ok && map) {
+          const rows = await rT.json();
+          const pts = rows
+            .filter((r) => Number(r.lat) !== 0 || Number(r.lon) !== 0)
+            .map((r) => [Number(r.lat), Number(r.lon)]);
+          if (pts.length > 0) {
+            trailPoints = pts;
+            trailLine.setLatLngs(trailPoints);
+            lastPos = pts[pts.length - 1];
+            droneMarker.setLatLng(lastPos);
+          }
+        }
+      } catch (_) {}
+    }
+
+    $("in-lat").addEventListener("input", updateOrbitPreview);
+    $("in-lon").addEventListener("input", updateOrbitPreview);
+    $("in-raio").addEventListener("input", updateOrbitPreview);
+    $("btn-send-mission").addEventListener("click", sendMission);
+
+    $("btn-follow").addEventListener("click", () => {
+      followDrone = !followDrone;
+      $("btn-follow").textContent = "Seguir Drone: " + (followDrone ? "ON" : "OFF");
+      if (followDrone && map && lastPos) map.panTo(lastPos);
+    });
+
+    $("btn-clear").addEventListener("click", () => {
+      trailPoints = [];
+      lastPos = null;
+      if (trailLine) trailLine.setLatLngs([]);
+    });
+
+    initMap();
+    loadInitialMissionAndTrail();
+    pollTelemetry();
+    pollControllerHealth();
+    setInterval(pollTelemetry, 250);
+    setInterval(pollControllerHealth, 1500);
+  </script>
+</body>
+</html>
