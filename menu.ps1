@@ -186,6 +186,22 @@ function Invoke-GazeboControl {
     }
 }
 
+function Invoke-GazeboFollow {
+    Push-Location $RootDir
+    try {
+        $res = Run-CmdClean "pixi run python `"$RootDir\drone_simulacao\sim_control.py`" --action follow"
+        if ($res.ExitCode -eq 0) {
+            Write-Host $res.Output -ForegroundColor Green
+            return $true
+        } else {
+            Write-Host $res.Output -ForegroundColor Yellow
+            return $false
+        }
+    } finally {
+        Pop-Location
+    }
+}
+
 function Start-SimulationStack {
     # Caso a stack ja esteja aberta: Iniciar despausa a fisica do Gazebo
     if (Test-StackAlive) {
@@ -200,6 +216,8 @@ function Start-SimulationStack {
             $script:SimState = "RODANDO"
         }
         Arrange-SimulationWindows
+    Write-Host "Ativando camera em terceira pessoa atras da Asa Delta..." -ForegroundColor Cyan
+    [void](Invoke-GazeboFollow)
         return
     }
 
@@ -291,6 +309,8 @@ function Start-SimulationStack {
     }
     Start-Sleep -Milliseconds 600
     Arrange-SimulationWindows
+    Write-Host "Ativando camera em terceira pessoa atras da Asa Delta..." -ForegroundColor Cyan
+    [void](Invoke-GazeboFollow)
 
     $script:SimState = "PAUSADA"
     Write-Host "`nStack aberta em modo PAUSADO!" -ForegroundColor Green
