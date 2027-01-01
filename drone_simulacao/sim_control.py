@@ -71,10 +71,10 @@ def main():
     a = ap.parse_args()
     if a.action in ("play", "pause"):
         ok_all, ok, rep = set_pause(a.world, a.action == "pause", a.timeout)
-        print(f"[SimControl] {'OK' if ok_all else 'ERRO'}: action={a.action} (ok={ok}, rep={rep})")
+        print(f"[SimControl] {'OK' if ok_all else 'ERROR'}: action={a.action} (ok={ok}, rep={rep})")
         sys.exit(0 if ok_all else 1)
     ok_all, detail = set_follow(a.target, a.offset, a.mode, a.pgain, a.track_pgain, a.retries, a.inspect)
-    print(f"[SimControl] {'OK' if ok_all else 'ERRO'}: {detail}")
+    print(f"[SimControl] {'OK' if ok_all else 'ERROR'}: {detail}")
     sys.exit(0 if ok_all else 1)
 
 if __name__ == "__main__":

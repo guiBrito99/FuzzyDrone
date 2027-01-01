@@ -4,12 +4,10 @@ param(
 )
 
 $RootDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
-$script:SimState = "PARADA"   # PARADA | PAUSADA | RODANDO
+$LogDir  = Join-Path $RootDir "logs"
+$script:SimState = "STOPPED" # STOPPED | PAUSED | RUNNING
 $script:SimProcs = New-Object System.Collections.Generic.List[object]
 
-# ------------------------------------------------------------------------------
-# Helper Win32 para dividir a tela entre as janelas abertas (DPI-aware)
-# ------------------------------------------------------------------------------
 Add-Type -AssemblyName System.Windows.Forms
 if (-not ("FuzzyDrone.WindowTiler" -as [type])) {
     Add-Type -TypeDefinition @"
@@ -19,41 +17,17 @@ using System.Runtime.InteropServices;
 using System.Text;
 
 namespace FuzzyDrone {
-    public class WindowInfo {
-        public IntPtr Handle;
-        public string Title;
-        public uint Pid;
-    }
-
+    public class WindowInfo { public IntPtr Handle; public string Title; public uint Pid; }
     public static class WindowTiler {
         public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-
-        [DllImport("user32.dll")]
-        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
-
-        [DllImport("user32.dll")]
-        private static extern bool IsWindowVisible(IntPtr hWnd);
-
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
-
-        [DllImport("user32.dll")]
-        private static extern int GetWindowTextLength(IntPtr hWnd);
-
-        [DllImport("user32.dll")]
-        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
-
-        [DllImport("user32.dll")]
-        public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-
-        [DllImport("user32.dll")]
-        public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
-
-        [DllImport("user32.dll")]
-        public static extern bool SetProcessDPIAware();
-
-        public const int SW_RESTORE = 9;
-
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+        [DllImport("user32.dll")] private static extern int GetWindowTextLength(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+        [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+        [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+        [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
         public static List<WindowInfo> ListVisibleWindows() {
             var list = new List<WindowInfo>();
             EnumWindows((hWnd, lParam) => {
@@ -64,174 +38,117 @@ namespace FuzzyDrone {
                 GetWindowText(hWnd, sb, sb.Capacity);
                 string title = sb.ToString().Trim();
                 if (string.IsNullOrEmpty(title)) return true;
-                uint pid = 0;
-                GetWindowThreadProcessId(hWnd, out pid);
+                uint pid = 0; GetWindowThreadProcessId(hWnd, out pid);
                 list.Add(new WindowInfo { Handle = hWnd, Title = title, Pid = pid });
                 return true;
             }, IntPtr.Zero);
             return list;
         }
-
         public static bool PlaceWindow(IntPtr hWnd, int x, int y, int width, int height) {
             if (hWnd == IntPtr.Zero) return false;
-            ShowWindow(hWnd, SW_RESTORE);
+            ShowWindow(hWnd, 9);
             return MoveWindow(hWnd, x, y, width, height, true);
         }
     }
 }
 "@
 }
-
-try {
-    [void][FuzzyDrone.WindowTiler]::SetProcessDPIAware()
-} catch {}
+try { [void][FuzzyDrone.WindowTiler]::SetProcessDPIAware() } catch {}
 
 function Refresh-EnvPath {
-    $machinePath = [System.Environment]::GetEnvironmentVariable("Path", "Machine")
-    $userPath    = [System.Environment]::GetEnvironmentVariable("Path", "User")
-    $pixiBin1    = Join-Path $env:USERPROFILE ".pixi\bin"
-    $pixiBin2    = Join-Path $env:LOCALAPPDATA "pixi\bin"
-    $paths       = @($machinePath, $userPath, $pixiBin1, $pixiBin2) | Where-Object { $_ -and $_.Trim() -ne "" }
-    $env:Path    = ($paths -join ";")
+    $parts = @(
+        [System.Environment]::GetEnvironmentVariable("Path", "Machine"),
+        [System.Environment]::GetEnvironmentVariable("Path", "User"),
+        (Join-Path $env:USERPROFILE ".pixi\bin"),
+        (Join-Path $env:LOCALAPPDATA "pixi\bin")
+    ) | Where-Object { $_ -and $_.Trim() -ne "" }
+    $env:Path = $parts -join ";"
 }
 
-function Run-CmdClean {
-    param([Parameter(Mandatory=$true)][string]$Command)
+function Run-CmdClean([string]$Command) {
     $out = ((cmd /c "$Command 2>&1") | Out-String).Trim()
     return @{ ExitCode = $LASTEXITCODE; Output = $out }
 }
 
-function Find-WindowByTitle {
-    param([string[]]$Patterns)
+function Find-WindowByTitle([string[]]$Patterns) {
     $wins = [FuzzyDrone.WindowTiler]::ListVisibleWindows()
     foreach ($pat in $Patterns) {
-        $match = $wins | Where-Object { $_.Title -like $pat } | Select-Object -First 1
-        if ($match) { return $match }
+        $m = $wins | Where-Object { $_.Title -like $pat } | Select-Object -First 1
+        if ($m) { return $m }
     }
     return $null
 }
 
 function Find-BrowserExecutable {
-    $candidates = @(
+    $cands = @(
         "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
         "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe",
         "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
         "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe"
     )
-    foreach ($c in $candidates) {
-        if ($c -and (Test-Path $c)) { return $c }
-    }
+    foreach ($c in $cands) { if ($c -and (Test-Path $c)) { return $c } }
     return $null
 }
 
 function Test-StackAlive {
     $alive = 0
-    foreach ($entry in $script:SimProcs) {
-        try {
-            $p = Get-Process -Id $entry.Pid -ErrorAction SilentlyContinue
-            if ($p -and -not $p.HasExited) { $alive++ }
-        } catch {}
+    foreach ($e in $script:SimProcs) {
+        $p = Get-Process -Id $e.Pid -ErrorAction SilentlyContinue
+        if ($p -and -not $p.HasExited) { $alive++ }
     }
-    $gzGui = Get-Process -Name "gz-sim-gui-client" -ErrorAction SilentlyContinue
-    if ($gzGui) { $alive++ }
+    if (Get-Process -Name "gz-sim-gui-client" -ErrorAction SilentlyContinue) { $alive++ }
     return ($alive -gt 0)
 }
 
 function Arrange-SimulationWindows {
-    $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-    $ax = $area.X
-    $ay = $area.Y
-    $aw = $area.Width
-    $ah = $area.Height
-
-    $topH = [int][math]::Floor($ah * 0.58)
-    $botH = $ah - $topH
-    $halfW = [int][math]::Floor($aw / 2)
-    $colW  = [int][math]::Floor($aw / 4)
+    $a = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $topH  = [int][math]::Floor($a.Height * 0.74)
+    $botH  = $a.Height - $topH
+    $halfW = [int][math]::Floor($a.Width / 2)
 
     $slots = @(
-        @{ Name = "Gazebo GUI";     Patterns = @("*Gazebo GUI*", "*Gazebo*");                       X = $ax;                Y = $ay;          W = $halfW;         H = $topH },
-        @{ Name = "Mapa IHM";       Patterns = @("*FuzzyDrone - IHM*", "*127.0.0.1:8080*");         X = $ax + $halfW;     Y = $ay;          W = ($aw - $halfW); H = $topH },
-        @{ Name = "Menu";           Patterns = @("*[FuzzyDrone] Menu*");                            X = $ax;                Y = $ay + $topH;  W = $colW;          H = $botH },
-        @{ Name = "Banco de Dados"; Patterns = @("*[FuzzyDrone] Banco de Dados*");                  X = $ax + $colW;      Y = $ay + $topH;  W = $colW;          H = $botH },
-        @{ Name = "Gateway";        Patterns = @("*[FuzzyDrone] Gateway*");                         X = $ax + (2*$colW);  Y = $ay + $topH;  W = $colW;          H = $botH },
-        @{ Name = "Controlador";    Patterns = @("*[FuzzyDrone] Controlador*");                     X = $ax + (3*$colW);  Y = $ay + $topH;  W = ($aw - 3*$colW); H = $botH }
+        @{ Patterns = @("*Gazebo GUI*", "*Gazebo*");               X = $a.X;          Y = $a.Y;         W = $halfW;           H = $topH },
+        @{ Patterns = @("*FuzzyDrone - IHM*", "*127.0.0.1:8080*"); X = $a.X + $halfW; Y = $a.Y;         W = $a.Width - $halfW; H = $topH },
+        @{ Patterns = @("*[FuzzyDrone] Menu*");                    X = $a.X;          Y = $a.Y + $topH; W = $a.Width;         H = $botH }
     )
-
     $placed = 0
     foreach ($s in $slots) {
-        $w = Find-WindowByTitle -Patterns $s.Patterns
-        if ($w) {
-            [void][FuzzyDrone.WindowTiler]::PlaceWindow($w.Handle, $s.X, $s.Y, $s.W, $s.H)
-            $placed++
-        }
+        $w = Find-WindowByTitle $s.Patterns
+        if ($w) { [void][FuzzyDrone.WindowTiler]::PlaceWindow($w.Handle, $s.X, $s.Y, $s.W, $s.H); $placed++ }
     }
-    Write-Host "Tela dividida (${aw}x${ah}): $placed/$($slots.Count) janelas posicionadas." -ForegroundColor Green
+    Write-Host "Screen tiled ($($a.Width)x$($a.Height)): $placed/3 visible windows arranged." -ForegroundColor Green
 }
 
-function Invoke-GazeboControl {
-    param([ValidateSet("play", "pause")][string]$Mode)
+function Invoke-SimControl([string]$SimAction) {
     Push-Location $RootDir
     try {
-        $res = Run-CmdClean "pixi run python `"$RootDir\drone_simulacao\sim_control.py`" --action $Mode"
-        if ($res.ExitCode -eq 0) {
-            Write-Host $res.Output -ForegroundColor Green
-            return $true
-        } else {
-            Write-Host $res.Output -ForegroundColor Red
-            return $false
-        }
-    } finally {
-        Pop-Location
-    }
+        $res = Run-CmdClean "pixi run python `"$RootDir\drone_simulacao\sim_control.py`" --action $SimAction"
+        Write-Host $res.Output -ForegroundColor $(if ($res.ExitCode -eq 0) { "Green" } else { "Yellow" })
+        return ($res.ExitCode -eq 0)
+    } finally { Pop-Location }
 }
 
-function Invoke-GazeboFollow {
-    Push-Location $RootDir
-    try {
-        $res = Run-CmdClean "pixi run python `"$RootDir\drone_simulacao\sim_control.py`" --action follow"
-        if ($res.ExitCode -eq 0) {
-            Write-Host $res.Output -ForegroundColor Green
-            return $true
-        } else {
-            Write-Host $res.Output -ForegroundColor Yellow
-            return $false
-        }
-    } finally {
-        Pop-Location
-    }
+function Start-BgModule([string]$Name, [string]$Cmd, [string]$LogFile) {
+    $fullCmd = "Set-Location '$RootDir'; $Cmd *> '$LogFile'"
+    $p = Start-Process powershell -WindowStyle Hidden -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", $fullCmd) -PassThru
+    $script:SimProcs.Add(@{ Name = $Name; Pid = $p.Id })
 }
 
 function Start-SimulationStack {
-    # Caso a stack ja esteja aberta: Iniciar despausa a fisica do Gazebo
     if (Test-StackAlive) {
-        if ($script:SimState -eq "PAUSADA") {
-            Write-Host "`nDespausando a simulacao no Gazebo..." -ForegroundColor Cyan
-            if (Invoke-GazeboControl -Mode "play") {
-                $script:SimState = "RODANDO"
-            }
-        } else {
-            Write-Host "`nA simulacao ja esta em execucao. Reorganizando janelas na tela..." -ForegroundColor Yellow
-            [void](Invoke-GazeboControl -Mode "play")
-            $script:SimState = "RODANDO"
-        }
+        Write-Host "Resuming Gazebo simulation physics..." -ForegroundColor Cyan
+        if (Invoke-SimControl "play") { $script:SimState = "RUNNING" }
         Arrange-SimulationWindows
-    Write-Host "Ativando camera em terceira pessoa atras da Asa Delta..." -ForegroundColor Cyan
-    [void](Invoke-GazeboFollow)
         return
     }
 
-    Write-Host "`n================ INICIANDO SIMULACAO FUZZYDRONE ================" -ForegroundColor Cyan
-    $requiredEntries = @(
-        "banco_de_dados\start_db.ps1",
-        "drone_simulacao\start_sim.ps1",
-        "gateway\main.py",
-        "controlador\main.py",
-        "mapa\start_mapa.ps1"
-    )
-    foreach ($entry in $requiredEntries) {
-        if (-not (Test-Path (Join-Path $RootDir $entry))) {
-            Write-Host "[ERRO] Modulo ausente: $entry" -ForegroundColor Red
+    Refresh-EnvPath
+    if (-not (Test-Path $LogDir)) { New-Item -ItemType Directory -Path $LogDir -Force | Out-Null }
+
+    $required = @("banco_de_dados\start_db.ps1","drone_simulacao\start_sim.ps1","gateway\main.py","controlador\main.py","mapa\start_mapa.ps1")
+    foreach ($req in $required) {
+        if (-not (Test-Path (Join-Path $RootDir $req))) {
+            Write-Host "[ERROR] Missing module entrypoint: $req" -ForegroundColor Red
             return
         }
     }
@@ -239,160 +156,109 @@ function Start-SimulationStack {
     $script:SimProcs.Clear()
     try { $Host.UI.RawUI.WindowTitle = "[FuzzyDrone] Menu" } catch {}
 
-    # 1. Banco de Dados (:8081)
-    Write-Host "[1/5] Iniciando Banco de Dados (:8081)..." -ForegroundColor Cyan
-    $pDb = Start-Process powershell -ArgumentList @(
-        "-NoExit", "-ExecutionPolicy", "Bypass", "-Command",
-        "`$Host.UI.RawUI.WindowTitle = '[FuzzyDrone] Banco de Dados'; Set-Location '$RootDir'; .\banco_de_dados\start_db.ps1"
-    ) -PassThru
-    $script:SimProcs.Add(@{ Name = "Banco"; Pid = $pDb.Id })
+    Write-Host "================ STARTING FUZZYDRONE SIMULATION ================" -ForegroundColor Cyan
+    Write-Host "[1/5] Starting Database (:8081) in background..." -ForegroundColor Cyan
+    Start-BgModule "Database" ".\banco_de_dados\start_db.ps1" "$LogDir\db.log"
     Start-Sleep -Seconds 2
 
-    # 2. Gazebo Sim 10 (GUI pausada; launcher PowerShell minimizado)
-    Write-Host "[2/5] Iniciando Gazebo Sim 10 (GUI - Pausado)..." -ForegroundColor Cyan
-    $pGz = Start-Process powershell -WindowStyle Minimized -ArgumentList @(
-        "-NoExit", "-ExecutionPolicy", "Bypass", "-Command",
-        "`$Host.UI.RawUI.WindowTitle = '[FuzzyDrone] Gazebo Launcher'; Set-Location '$RootDir'; .\drone_simulacao\start_sim.ps1"
-    ) -PassThru
-    $script:SimProcs.Add(@{ Name = "GazeboLauncher"; Pid = $pGz.Id })
+    Write-Host "[2/5] Starting Gazebo Sim 10 (GUI - Paused)..." -ForegroundColor Cyan
+    Start-BgModule "GazeboLauncher" ".\drone_simulacao\start_sim.ps1" "$LogDir\gazebo.log"
     Start-Sleep -Seconds 2
 
-    # 3. Gateway
-    Write-Host "[3/5] Iniciando Gateway..." -ForegroundColor Cyan
-    $pGw = Start-Process powershell -ArgumentList @(
-        "-NoExit", "-ExecutionPolicy", "Bypass", "-Command",
-        "`$Host.UI.RawUI.WindowTitle = '[FuzzyDrone] Gateway'; Set-Location '$RootDir'; pixi run python gateway\main.py"
-    ) -PassThru
-    $script:SimProcs.Add(@{ Name = "Gateway"; Pid = $pGw.Id })
+    Write-Host "[3/5] Starting Gateway in background..." -ForegroundColor Cyan
+    Start-BgModule "Gateway" "pixi run python gateway\main.py" "$LogDir\gateway.log"
     Start-Sleep -Seconds 1
 
-    # 4. Controlador (:8082)
-    Write-Host "[4/5] Iniciando Controlador V1 (:8082)..." -ForegroundColor Cyan
-    $pCtrl = Start-Process powershell -ArgumentList @(
-        "-NoExit", "-ExecutionPolicy", "Bypass", "-Command",
-        "`$Host.UI.RawUI.WindowTitle = '[FuzzyDrone] Controlador'; Set-Location '$RootDir'; pixi run python controlador\main.py"
-    ) -PassThru
-    $script:SimProcs.Add(@{ Name = "Controlador"; Pid = $pCtrl.Id })
+    Write-Host "[4/5] Starting Controller V1 (:8082) in background..." -ForegroundColor Cyan
+    Start-BgModule "Controller" "pixi run python controlador\main.py" "$LogDir\controller.log"
     Start-Sleep -Seconds 1
 
-    # 5. Mapa IHM Web (:8080) - servidor minimizado + janela dedicada app-mode para tiling limpo
-    Write-Host "[5/5] Iniciando Mapa IHM Web (:8080)..." -ForegroundColor Cyan
-    $pMapSrv = Start-Process powershell -WindowStyle Minimized -ArgumentList @(
-        "-NoExit", "-ExecutionPolicy", "Bypass", "-Command",
-        "`$Host.UI.RawUI.WindowTitle = '[FuzzyDrone] Mapa Server'; Set-Location '$RootDir'; .\mapa\start_mapa.ps1"
-    ) -PassThru
-    $script:SimProcs.Add(@{ Name = "MapaServer"; Pid = $pMapSrv.Id })
+    Write-Host "[5/5] Starting Map Web IHM (:8080)..." -ForegroundColor Cyan
+    Start-BgModule "MapServer" ".\mapa\start_mapa.ps1" "$LogDir\map_server.log"
     Start-Sleep -Seconds 1
 
     $mapUrl = "http://127.0.0.1:8080"
-    $browserExe = Find-BrowserExecutable
-    if ($browserExe) {
-        $profileDir = Join-Path $env:TEMP "fuzzydrone_map_browser"
-        if (-not (Test-Path $profileDir)) { New-Item -ItemType Directory -Path $profileDir -Force | Out-Null }
-        $pBrowser = Start-Process -FilePath $browserExe -ArgumentList @(
-            "--app=$mapUrl",
-            "--new-window",
-            "--user-data-dir=$profileDir"
-        ) -PassThru
-        $script:SimProcs.Add(@{ Name = "MapaBrowser"; Pid = $pBrowser.Id })
+    $browser = Find-BrowserExecutable
+    if ($browser) {
+        $prof = Join-Path $env:TEMP "fuzzydrone_map_browser"
+        if (-not (Test-Path $prof)) { New-Item -ItemType Directory -Path $prof -Force | Out-Null }
+        $pb = Start-Process -FilePath $browser -ArgumentList @("--app=$mapUrl", "--new-window", "--user-data-dir=$prof") -PassThru
+        $script:SimProcs.Add(@{ Name = "MapBrowser"; Pid = $pb.Id })
     } else {
         Start-Process $mapUrl
     }
 
-    # Aguardar janelas do Gazebo GUI e Mapa abrirem antes de dividir a tela
-    Write-Host "Aguardando janelas do Gazebo GUI e do Mapa para dividir a tela..." -ForegroundColor Gray
+    Write-Host "Waiting for Gazebo GUI and Map windows..." -ForegroundColor Gray
     for ($i = 0; $i -lt 24; $i++) {
         Start-Sleep -Milliseconds 500
-        $wGz  = Find-WindowByTitle -Patterns @("*Gazebo GUI*", "*Gazebo*")
-        $wMap = Find-WindowByTitle -Patterns @("*FuzzyDrone - IHM*", "*127.0.0.1:8080*")
-        if ($wGz -and $wMap) { break }
+        if ((Find-WindowByTitle @("*Gazebo GUI*","*Gazebo*")) -and (Find-WindowByTitle @("*FuzzyDrone - IHM*","*127.0.0.1:8080*"))) { break }
     }
     Start-Sleep -Milliseconds 600
     Arrange-SimulationWindows
-    Write-Host "Ativando camera em terceira pessoa atras da Asa Delta..." -ForegroundColor Cyan
-    [void](Invoke-GazeboFollow)
 
-    $script:SimState = "PAUSADA"
-    Write-Host "`nStack aberta em modo PAUSADO!" -ForegroundColor Green
-    Write-Host "Dica: escolha '1. Iniciar' novamente para soltar a fisica no Gazebo (ou clique em Play na UI)." -ForegroundColor Cyan
-    Write-Host "================================================================" -ForegroundColor Cyan
+    Write-Host "Locking third-person camera behind the drone..." -ForegroundColor Cyan
+    [void](Invoke-SimControl "follow")
+
+    $script:SimState = "PAUSED"
+    Write-Host "Simulation ready in PAUSED mode (background logs in logs\*.log)." -ForegroundColor Green
+    Write-Host "Select '1. Start' again to resume physics." -ForegroundColor Cyan
 }
 
 function Pause-SimulationStack {
     if (-not (Test-StackAlive)) {
-        Write-Host "`nA simulacao nao esta aberta. Use '1. Iniciar' primeiro." -ForegroundColor Yellow
-        $script:SimState = "PARADA"
+        Write-Host "Simulation is not running. Select '1. Start' first." -ForegroundColor Yellow
+        $script:SimState = "STOPPED"
         return
     }
-    Write-Host "`nPausando a simulacao no Gazebo..." -ForegroundColor Cyan
-    if (Invoke-GazeboControl -Mode "pause") {
-        $script:SimState = "PAUSADA"
-    }
+    Write-Host "Pausing Gazebo simulation..." -ForegroundColor Cyan
+    if (Invoke-SimControl "pause") { $script:SimState = "PAUSED" }
 }
 
 function Stop-SimulationStack {
-    Write-Host "`nEncerrando todos os modulos da simulacao..." -ForegroundColor Yellow
-
-    foreach ($entry in $script:SimProcs) {
-        try {
-            taskkill /F /T /PID $entry.Pid 2>$null | Out-Null
-        } catch {}
+    Write-Host "Stopping all simulation processes and background services..." -ForegroundColor Yellow
+    foreach ($e in $script:SimProcs) {
+        try { taskkill /F /T /PID $e.Pid 2>$null | Out-Null } catch {}
     }
     $script:SimProcs.Clear()
 
-    # Garantia extra para processos filhos do Gazebo (GUI e server)
-    foreach ($procName in @("gz-sim-gui-client", "gz-sim-server", "ruby")) {
-        $procs = Get-Process -Name $procName -ErrorAction SilentlyContinue
-        foreach ($p in $procs) {
-            if ($procName -ne "ruby" -or $p.Path -like "*\.pixi\*") {
+    foreach ($pn in @("gz-sim-gui-client", "gz-sim-server", "ruby")) {
+        foreach ($p in (Get-Process -Name $pn -ErrorAction SilentlyContinue)) {
+            if ($pn -ne "ruby" -or $p.Path -like "*\.pixi\*") {
                 try { taskkill /F /T /PID $p.Id 2>$null | Out-Null } catch {}
             }
         }
     }
-
-    $script:SimState = "PARADA"
-    Write-Host "Simulacao encerrada e janelas fechadas." -ForegroundColor Green
+    $script:SimState = "STOPPED"
+    Write-Host "All simulation processes stopped." -ForegroundColor Green
 }
 
 function Show-SimulationSubmenu {
     try { $Host.UI.RawUI.WindowTitle = "[FuzzyDrone] Menu" } catch {}
     while ($true) {
-        if ($script:SimState -ne "PARADA" -and -not (Test-StackAlive)) {
-            $script:SimState = "PARADA"
-        }
-
-        $stateColor = switch ($script:SimState) {
-            "RODANDO" { "Green" }
-            "PAUSADA" { "Yellow" }
-            default   { "DarkGray" }
-        }
+        if ($script:SimState -ne "STOPPED" -and -not (Test-StackAlive)) { $script:SimState = "STOPPED" }
+        $col = switch ($script:SimState) { "RUNNING" { "Green" } "PAUSED" { "Yellow" } default { "DarkGray" } }
 
         Write-Host ""
         Write-Host "=========================================" -ForegroundColor Cyan
         Write-Host "        FUZZYDRONE - SIMULATION          " -ForegroundColor White
         Write-Host "=========================================" -ForegroundColor Cyan
-        Write-Host -NoNewline "  Status atual: "
-        Write-Host $script:SimState -ForegroundColor $stateColor
+        Write-Host -NoNewline "  Status: "
+        Write-Host $script:SimState -ForegroundColor $col
         Write-Host "-----------------------------------------" -ForegroundColor DarkCyan
-        if ($script:SimState -eq "PAUSADA") {
-            Write-Host "  1. Iniciar (Despausar fisica)"
-        } else {
-            Write-Host "  1. Iniciar"
-        }
-        Write-Host "  2. Pausar"
-        Write-Host "  3. Parar"
-        Write-Host "  0. Voltar"
+        Write-Host $(if ($script:SimState -eq "PAUSED") { "  1. Start (Resume physics)" } else { "  1. Start" })
+        Write-Host "  2. Pause"
+        Write-Host "  3. Stop"
+        Write-Host "  0. Back"
         Write-Host "=========================================" -ForegroundColor Cyan
 
-        $subChoice = (Read-Host "Choose an option [0-3]").Trim()
-        switch ($subChoice) {
+        $sub = (Read-Host "Choose an option [0-3]").Trim()
+        Clear-Host
+        switch ($sub) {
             "1" { Start-SimulationStack }
             "2" { Pause-SimulationStack }
             "3" { Stop-SimulationStack }
             "0" { return }
-            default {
-                Write-Host "Invalid option '$subChoice'. Please enter 1, 2, 3, or 0." -ForegroundColor Red
-            }
+            default { Write-Host "Invalid option '$sub'. Enter 1, 2, 3, or 0." -ForegroundColor Red }
         }
     }
 }
@@ -400,146 +266,69 @@ function Show-SimulationSubmenu {
 function Invoke-VerifyDependencies {
     Refresh-EnvPath
     Push-Location $RootDir
+    $rep = New-Object System.Collections.Generic.List[string]
+    $passed = 0; $failed = 0
 
-    $report = New-Object System.Collections.Generic.List[string]
-    $passed = 0
-    $failed = 0
-
-    function Add-Check {
-        param([string]$Name, [bool]$Ok, [string]$Detail)
-        if ($Ok) {
-            $script:passed++
-            $line = "[OK]   $Name : $Detail"
-            Write-Host $line -ForegroundColor Green
-        } else {
-            $script:failed++
-            $line = "[FAIL] $Name : $Detail"
-            Write-Host $line -ForegroundColor Red
-        }
-        $report.Add($line)
+    function Add-Check([string]$Name, [bool]$Ok, [string]$Detail) {
+        if ($Ok) { $script:passed++; $line = "[OK]   $Name : $Detail"; Write-Host $line -ForegroundColor Green }
+        else     { $script:failed++; $line = "[FAIL] $Name : $Detail"; Write-Host $line -ForegroundColor Red }
+        $rep.Add($line)
     }
 
-    $header = "================ FUZZYDRONE - VERIFY DEPENDENCIES ================"
-    Write-Host "`n$header" -ForegroundColor Cyan
-    $report.Add($header)
-    $report.Add("Project Dir: $RootDir")
+    $hdr = "================ FUZZYDRONE - VERIFY DEPENDENCIES ================"
+    Write-Host $hdr -ForegroundColor Cyan
     Write-Host "Project Dir: $RootDir" -ForegroundColor DarkGray
+    $rep.Add($hdr); $rep.Add("Project Dir: $RootDir")
 
-    $rGit = Run-CmdClean "git --version"
-    Add-Check -Name "Git" -Ok ($rGit.ExitCode -eq 0) -Detail (($rGit.Output -split "`r?`n" | Select-Object -First 1))
+    $r = Run-CmdClean "git --version";   Add-Check "Git" ($r.ExitCode -eq 0) (($r.Output -split "`r?`n")[0])
+    $r = Run-CmdClean "java -version";   Add-Check "Java Runtime" ($r.ExitCode -eq 0) (($r.Output -split "`r?`n")[0])
+    $r = Run-CmdClean "javac -version";  Add-Check "Java Compiler" ($r.ExitCode -eq 0) (($r.Output -split "`r?`n")[0])
+    $r = Run-CmdClean "pixi --version";  Add-Check "Pixi" ($r.ExitCode -eq 0) (($r.Output -split "`r?`n")[0])
 
-    $rJava = Run-CmdClean "java -version"
-    Add-Check -Name "Java Runtime" -Ok ($rJava.ExitCode -eq 0) -Detail (($rJava.Output -split "`r?`n" | Select-Object -First 1))
+    $hT = Test-Path "$RootDir\pixi.toml"; $hE = Test-Path "$RootDir\.pixi"
+    Add-Check "Pixi Workspace" ($hT -and $hE) "pixi.toml=$hT, .pixi=$hE"
 
-    $rJavac = Run-CmdClean "javac -version"
-    Add-Check -Name "Java Compiler" -Ok ($rJavac.ExitCode -eq 0) -Detail (($rJavac.Output -split "`r?`n" | Select-Object -First 1))
+    $r = Run-CmdClean "pixi run python --version";    Add-Check "Python (Pixi)" ($r.ExitCode -eq 0) (($r.Output -split "`r?`n")[-1])
+    $r = Run-CmdClean "pixi run gz sim --versions";   Add-Check "Gazebo Sim" ($r.ExitCode -eq 0) (($r.Output -split "`r?`n")[-1])
 
-    $rPixi = Run-CmdClean "pixi --version"
-    Add-Check -Name "Pixi" -Ok ($rPixi.ExitCode -eq 0) -Detail (($rPixi.Output -split "`r?`n" | Select-Object -First 1))
-
-    $hasToml = Test-Path (Join-Path $RootDir "pixi.toml")
-    $hasEnv  = Test-Path (Join-Path $RootDir ".pixi")
-    Add-Check -Name "Pixi Workspace" -Ok ($hasToml -and $hasEnv) -Detail "pixi.toml=$hasToml, .pixi=$hasEnv"
-
-    $rPy = Run-CmdClean "pixi run python --version"
-    Add-Check -Name "Python (Pixi)" -Ok ($rPy.ExitCode -eq 0) -Detail (($rPy.Output -split "`r?`n" | Select-Object -Last 1))
-
-    $rGz = Run-CmdClean "pixi run gz sim --versions"
-    Add-Check -Name "Gazebo Sim" -Ok ($rGz.ExitCode -eq 0) -Detail (($rGz.Output -split "`r?`n" | Select-Object -Last 1))
-
-    $tmpDir = Join-Path $env:TEMP ("fuzzydrone_depcheck_" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
-    New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
+    $tmp = Join-Path $env:TEMP ("fd_dep_" + [System.Guid]::NewGuid().ToString("N").Substring(0,8))
+    New-Item -ItemType Directory -Path $tmp -Force | Out-Null
     try {
-        $tmpPy = Join-Path $tmpDir "check_libs.py"
-        $pyLines = @(
-            "import sys",
-            "mods = ['numpy', 'scipy', 'skfuzzy', 'serial', 'matplotlib', 'networkx', 'gz.transport', 'gz.msgs']",
-            "missing = []",
-            "for m in mods:",
-            "    try:",
-            "        __import__(m)",
-            "    except Exception as e:",
-            "        missing.append(f'{m} ({e})')",
-            "if missing:",
-            "    print('MISSING: ' + ', '.join(missing))",
-            "    sys.exit(1)",
-            "import gz.transport as t",
-            "node = t.Node()",
-            "print('All Python libs + gz.transport.Node() OK')"
-        )
-        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-        [System.IO.File]::WriteAllText($tmpPy, ($pyLines -join "`r`n"), $utf8NoBom)
+        $pyChk = "$tmp\chk.py"
+        $code = "import sys`nmods=['numpy','scipy','skfuzzy','serial','matplotlib','networkx','gz.transport','gz.msgs']`nmiss=[m for m in mods if __import__('importlib').util.find_spec(m) is None]`nif miss: print('MISSING: '+', '.join(miss)); sys.exit(1)`nimport gz.transport as t; t.Node(); print('All Python libs + gz.transport.Node() OK')"
+        [System.IO.File]::WriteAllText($pyChk, $code, (New-Object System.Text.UTF8Encoding($false)))
+        $r = Run-CmdClean "pixi run python `"$pyChk`""
+        Add-Check "Python Libs & GZ" ($r.ExitCode -eq 0) (($r.Output -split "`r?`n")[-1])
 
-        $rLibs = Run-CmdClean "pixi run python `"$tmpPy`""
-        Add-Check -Name "Python Libs & GZ" -Ok ($rLibs.ExitCode -eq 0) -Detail (($rLibs.Output -split "`r?`n" | Select-Object -Last 1))
-
-        $jarPath = Join-Path $RootDir "banco_de_dados\lib\sqlite-manager-complete.jar"
-        if (Test-Path $jarPath) {
-            $jarTmpRun = Join-Path $tmpDir "jar_run"
-            New-Item -ItemType Directory -Path $jarTmpRun -Force | Out-Null
-            Push-Location $jarTmpRun
-            $rJar = Run-CmdClean "java -jar `"$jarPath`" print"
-            Pop-Location
-            Add-Check -Name "SQLite Manager JAR" -Ok ($rJar.ExitCode -eq 0) -Detail (($rJar.Output -split "`r?`n" | Select-Object -First 1))
+        $jar = "$RootDir\banco_de_dados\lib\sqlite-manager-complete.jar"
+        if (Test-Path $jar) {
+            $jr = "$tmp\jr"; New-Item -ItemType Directory -Path $jr -Force | Out-Null
+            Push-Location $jr; $r = Run-CmdClean "java -jar `"$jar`" print"; Pop-Location
+            Add-Check "SQLite Manager JAR" ($r.ExitCode -eq 0) (($r.Output -split "`r?`n")[0])
         } else {
-            Add-Check -Name "SQLite Manager JAR" -Ok $false -Detail "Arquivo nao encontrado em banco_de_dados\lib\sqlite-manager-complete.jar"
+            Add-Check "SQLite Manager JAR" $false "File not found at banco_de_dados\lib\sqlite-manager-complete.jar"
         }
-    } finally {
-        Remove-Item -Path $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
-    }
+    } finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 
-    $requiredDirs = @(
-        "Documentos",
-        "banco_de_dados",
-        "banco_de_dados\java-sqlite-manager",
-        "controlador",
-        "gateway",
-        "mapa",
-        "drone_simulacao",
-        "firmware_drone",
-        "firmware_controle",
-        "conexoes\mapa_para_controlador",
-        "conexoes\banco_para_controlador",
-        "conexoes\controlador_para_gateway",
-        "conexoes\gateway_para_drone",
-        "conexoes\drone_para_gateway",
-        "conexoes\gateway_para_banco",
-        "conexoes\controle_para_gateway"
-    )
-    $missingDirs = @()
-    foreach ($d in $requiredDirs) {
-        if (-not (Test-Path (Join-Path $RootDir $d))) { $missingDirs += $d }
-    }
-    if ($missingDirs.Count -eq 0) {
-        Add-Check -Name "Monorepo Folders" -Ok $true -Detail "$($requiredDirs.Count)/$($requiredDirs.Count) folders present"
-    } else {
-        Add-Check -Name "Monorepo Folders" -Ok $false -Detail ("Missing: " + ($missingDirs -join ", "))
-    }
+    $dirs = @("Documentos","banco_de_dados","banco_de_dados\java-sqlite-manager","controlador","gateway","mapa","drone_simulacao","firmware_drone","firmware_controle","conexoes\mapa_para_controlador","conexoes\banco_para_controlador","conexoes\controlador_para_gateway","conexoes\gateway_para_drone","conexoes\drone_para_gateway","conexoes\gateway_para_banco","conexoes\controle_para_gateway")
+    $missD = @($dirs | Where-Object { -not (Test-Path (Join-Path $RootDir $_)) })
+    Add-Check "Monorepo Folders" ($missD.Count -eq 0) $(if ($missD.Count -eq 0) { "$($dirs.Count)/$($dirs.Count) folders present" } else { "Missing: $($missD -join ', ')" })
 
-    $summary = "Summary: $passed passed, $failed failed"
-    $footer  = "=================================================================="
-    $report.Add($summary)
-    $report.Add($footer)
+    $sum = "Summary: $passed passed, $failed failed"
+    $ftr = "=================================================================="
+    $rep.Add($sum); $rep.Add($ftr)
+    Write-Host $sum -ForegroundColor $(if ($failed -eq 0) { "Green" } else { "Yellow" })
+    Write-Host $ftr -ForegroundColor Cyan
 
-    Write-Host $summary -ForegroundColor $(if ($failed -eq 0) { "Green" } else { "Yellow" })
-    Write-Host $footer -ForegroundColor Cyan
-
-    $reportText = $report -join "`r`n"
-    try {
-        $reportText | Set-Clipboard
-        Write-Host "[DIR-03] Relatorio copiado para o clipboard (Ctrl+V para colar no chat)." -ForegroundColor DarkCyan
-    } catch {
-        Write-Host "Aviso: nao foi possivel copiar para o clipboard." -ForegroundColor Yellow
-    }
-
+    try { ($rep -join "`r`n") | Set-Clipboard; Write-Host "[DIR-03] Report copied to clipboard (Ctrl+V to paste in chat)." -ForegroundColor DarkCyan } catch {}
     Pop-Location
     return ($failed -eq 0)
 }
 
 function Show-Menu {
     try { $Host.UI.RawUI.WindowTitle = "[FuzzyDrone] Menu" } catch {}
+    Clear-Host
     while ($true) {
-        Write-Host ""
         Write-Host "=========================================" -ForegroundColor Cyan
         Write-Host "         FUZZYDRONE - TCC MENU           " -ForegroundColor White
         Write-Host "=========================================" -ForegroundColor Cyan
@@ -549,33 +338,29 @@ function Show-Menu {
         Write-Host "=========================================" -ForegroundColor Cyan
 
         $choice = (Read-Host "Choose an option [1-3]").Trim()
+        Clear-Host
         switch ($choice) {
-            "1" {
-                Show-SimulationSubmenu
-            }
+            "1" { Show-SimulationSubmenu }
             "2" {
                 $null = Invoke-VerifyDependencies
                 $null = Read-Host "`nPress Enter to return to menu"
+                Clear-Host
             }
             "3" {
                 if (Test-StackAlive) {
-                    $stopNow = (Read-Host "A simulacao ainda esta aberta. Deseja parar todos os modulos antes de sair? [S/n]").Trim()
-                    if ($stopNow -eq "" -or $stopNow -match '^[sSyY]') {
-                        Stop-SimulationStack
-                    }
+                    $ans = (Read-Host "Simulation is still running. Stop all modules before exiting? [Y/n]").Trim()
+                    if ($ans -eq "" -or $ans -match '^[yYsS]') { Stop-SimulationStack }
                 }
                 Write-Host "Exiting FuzzyDrone menu. Bye!" -ForegroundColor Green
                 return
             }
-            default {
-                Write-Host "Invalid option '$choice'. Please enter 1, 2, or 3." -ForegroundColor Red
-            }
+            default { Write-Host "Invalid option '$choice'. Please enter 1, 2, or 3.`n" -ForegroundColor Red }
         }
     }
 }
 
 switch ($Action) {
-    "Simulation"  { Show-SimulationSubmenu }
-    "Verify"      { $null = Invoke-VerifyDependencies }
+    "Simulation"  { Clear-Host; Show-SimulationSubmenu }
+    "Verify"      { Clear-Host; $null = Invoke-VerifyDependencies }
     "Interactive" { Show-Menu }
 }
